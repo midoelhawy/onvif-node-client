@@ -110,6 +110,8 @@ export class OnvifSupportService {
                 }
                 else {
                     supported = Boolean(probe.sdpSuggestsAudioBackchannel);
+                    if (supported && probe.rtspUrl)
+                        preparedRtsp = probe.rtspUrl;
                     g711 = guessG711FromSdp(probe.sdpPreview);
                     if (probe.notes?.length)
                         backchannelNotes.push(...probe.notes);

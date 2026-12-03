@@ -63,9 +63,23 @@ export function maskRtspCredentials(rtspUrl: string): string {
     }
 }
 export function prepareRtspUrl(rtspUrl: string, opts: OnvifDeviceConnectionOptions): string {
+    // A caller default of 554 must not hide a port the device already advertised
+    // (for example TOA/DSPPA on 8554). Any other rtspPort is an explicit rewrite,
+    // including a tunnel local port.
+    let port = opts.rtspPort;
+    if (port === 554) {
+        try {
+            const advertised = new URL(rtspUrl).port;
+            if (advertised && advertised !== "554")
+                port = undefined;
+        }
+        catch {
+            // keep the requested port
+        }
+    }
     let url = rewriteRtspEndpoint(rtspUrl, {
         ...(opts.rtspHost ? { host: opts.rtspHost } : {}),
-        ...(opts.rtspPort !== undefined ? { port: opts.rtspPort } : {})
+        ...(port !== undefined ? { port } : {})
     });
     const creds = credentialsFromOnvifAuth(opts.auth);
     if (creds)

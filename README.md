@@ -166,7 +166,7 @@ const conn: OnvifDeviceConnectionOptions = {
 | `allowInsecureTls`      | `false`           | Accept self-signed certificates                           |
 | `timeoutMs`             | transport default | Request timeout                                           |
 | `rtspUrl`               | —                 | Skip `GetStreamUri`, use this RTSP URL                    |
-| `rtspHost` / `rtspPort` | —                 | Rewrite host/port from `GetStreamUri`                     |
+| `rtspHost` / `rtspPort` | —                 | Rewrite host/port from `GetStreamUri`. A default `rtspPort: 554` does not replace a different port already present in that URL (for example 8554). If 554 refuses the connection, the backchannel probe retries 8554. |
 | `profileToken`          | first stream      | Preferred Media profile                                   |
 
 

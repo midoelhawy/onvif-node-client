@@ -13,6 +13,19 @@ export interface RtspBackchannelProbeResult {
 }
 export async function probeRtspBackchannelDescribe(rtspUrl: string, opts?: RtspBackchannelProbeOptions): Promise<RtspBackchannelProbeResult> {
     const timeoutMs = opts?.timeoutMs ?? 8000;
+    const first = await probeRtspBackchannelDescribeOnce(rtspUrl, timeoutMs);
+    if (!shouldRetryAlternateRtspPort(first, rtspUrl))
+        return first;
+    const alternate = withRtspPort(rtspUrl, 8554);
+    const second = await probeRtspBackchannelDescribeOnce(alternate, timeoutMs);
+    if (second.sdpSuggestsAudioBackchannel || !isConnectionRefused(second)) {
+        second.notes.unshift(`RTSP port 554 refused the connection; retried ${alternate}.`);
+        return second;
+    }
+    first.notes.push(...second.notes.map((n) => `Also tried port 8554: ${n}`));
+    return first;
+}
+async function probeRtspBackchannelDescribeOnce(rtspUrl: string, timeoutMs: number): Promise<RtspBackchannelProbeResult> {
     const notes: string[] = [];
     let u: URL;
     try {
@@ -87,6 +100,25 @@ export async function probeRtspBackchannelDescribe(rtspUrl: string, opts?: RtspB
     if (sdpPreview !== undefined)
         result.sdpPreview = sdpPreview;
     return result;
+}
+function isConnectionRefused(result: RtspBackchannelProbeResult): boolean {
+    return result.notes.some((n) => /ECONNREFUSED/i.test(n));
+}
+function shouldRetryAlternateRtspPort(result: RtspBackchannelProbeResult, rtspUrl: string): boolean {
+    if (!isConnectionRefused(result))
+        return false;
+    try {
+        const port = new URL(rtspUrl).port;
+        return port === "" || port === "554";
+    }
+    catch {
+        return false;
+    }
+}
+function withRtspPort(rtspUrl: string, port: number): string {
+    const u = new URL(rtspUrl);
+    u.port = String(port);
+    return u.href;
 }
 function sdpHasAudioSendonlyBackchannel(sdp: string): boolean {
     const lines = sdp.split(/\r\n|\n/);
