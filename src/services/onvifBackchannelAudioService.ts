@@ -4,6 +4,7 @@ import type { OnvifDeviceConnectionOptions } from "../core/rtspUrl.js";
 import { maskRtspCredentials, prepareRtspUrl } from "../core/rtspUrl.js";
 import type { OnvifDeviceSupportReport } from "../types/support.js";
 import { OnvifSupportService } from "./onvifSupportService.js";
+import { engageClientSendPrimacy } from "../core/halfDuplexOutput.js";
 import { OnvifClient } from "../onvifClient.js";
 export type OnvifBackchannelAudioOpenOptions = {
     support?: OnvifDeviceSupportReport;
@@ -11,6 +12,12 @@ export type OnvifBackchannelAudioOpenOptions = {
     recordTo?: string;
     skipRecvOnlySetup?: boolean;
     connectTimeoutMs?: number;
+    /**
+     * Default true. Outputs whose `SendPrimacy` is exactly `HalfDuplex/Server` are
+     * switched to `Client` for this session and restored on close. `Client`, `Auto`,
+     * and outputs without SendPrimacy are not written. Set false to skip the check.
+     */
+    alignHalfDuplex?: boolean;
 };
 export type OnvifBackchannelAudioSession = {
     g711: "PCMU" | "PCMA";
@@ -57,11 +64,21 @@ export class OnvifBackchannelAudioService {
         else {
             rtspUrl = await this.resolveRtspUrl();
         }
-        const live = await openLiveOnvifBackchannelTalk({
-            rtspContentUrl: rtspUrl,
-            skipRecvOnlySetup: options?.skipRecvOnlySetup !== false,
-            connectTimeoutMs: options?.connectTimeoutMs ?? this.opts.timeoutMs ?? 15000
-        });
+        const restoreSendPrimacy = options?.alignHalfDuplex === false
+            ? async () => undefined
+            : await engageClientSendPrimacy(this.opts).catch(() => async () => undefined);
+        let live;
+        try {
+            live = await openLiveOnvifBackchannelTalk({
+                rtspContentUrl: rtspUrl,
+                skipRecvOnlySetup: options?.skipRecvOnlySetup !== false,
+                connectTimeoutMs: options?.connectTimeoutMs ?? this.opts.timeoutMs ?? 15000
+            });
+        }
+        catch (e) {
+            await restoreSendPrimacy();
+            throw e;
+        }
         let recorder: OggRecorder | undefined;
         let recordingPath: string | undefined;
         if (options?.recordTo?.trim()) {
@@ -87,6 +104,7 @@ export class OnvifBackchannelAudioService {
                     return recordingPath ? { recordingPath } : {};
                 closed = true;
                 await live.close();
+                await restoreSendPrimacy();
                 if (recorder) {
                     recordingPath = await recorder.close();
                 }

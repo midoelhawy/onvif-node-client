@@ -7,7 +7,7 @@ import type {
     SyncSystemDateAndTimeResult,
     SystemDateAndTime
 } from "./types/device.js";
-import type { MediaProfile, MediaProfileSummary, StreamUri } from "./types/media.js";
+import type { AudioOutputConfiguration, MediaProfile, MediaProfileSummary, StreamUri } from "./types/media.js";
 import type { OnvifServices } from "./types/services.js";
 import { DeviceService } from "./services/deviceService.js";
 import { MediaService } from "./services/mediaService.js";
@@ -316,6 +316,20 @@ export class OnvifClient {
         catch {
             return [];
         }
+    }
+    async getAudioOutputConfigurations(opts?: OnvifRequestOptions): Promise<AudioOutputConfiguration[]> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            return [];
+        return this.mediaSvc.getAudioOutputConfigurations(opts);
+    }
+    async setAudioOutputConfiguration(config: AudioOutputConfiguration, opts?: OnvifRequestOptions & {
+        forcePersistence?: boolean;
+    }): Promise<void> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            throw new Error("Device has no Media service");
+        return this.mediaSvc.setAudioOutputConfiguration(config, opts);
     }
     async probeRtspAudioBackchannel(opts?: {
         profileToken?: string;

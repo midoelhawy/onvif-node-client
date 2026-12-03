@@ -10,7 +10,7 @@ export type {
   SyncSystemDateAndTimeAttempt,
   SyncSystemDateAndTimeResult
 } from "./device.js";
-export type { MediaProfileSummary, MediaProfile, StreamUri } from "./media.js";
+export type { MediaProfileSummary, MediaProfile, StreamUri, AudioOutputConfiguration } from "./media.js";
 export type { OnvifServices } from "./services.js";
 export type { OnvifRequestOptions } from "./transport.js";
 export type { SoapFault } from "./soap.js";

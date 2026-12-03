@@ -1,6 +1,6 @@
 import { buildSoapEnvelope, throwIfSoapFault } from "../core/soap.js";
 import { extractAttribute, extractBlocks, extractTagText } from "../core/xml.js";
-import type { MediaProfile, MediaProfileSummary, StreamUri } from "../types/media.js";
+import type { AudioOutputConfiguration, MediaProfile, MediaProfileSummary, StreamUri } from "../types/media.js";
 import type { OnvifRequestOptions } from "../types/transport.js";
 import type { OnvifTransport } from "../transport/transport.js";
 export class MediaService {
@@ -137,6 +137,74 @@ export class MediaService {
                 out.push(uri);
         }
         return out;
+    }
+    async getAudioOutputConfigurations(opts?: OnvifRequestOptions): Promise<AudioOutputConfiguration[]> {
+        const body = `<trt:GetAudioOutputConfigurations xmlns:trt="http://www.onvif.org/ver10/media/wsdl"/>`;
+        const xml = buildSoapEnvelope({
+            body,
+            extraXmlns: {
+                trt: "http://www.onvif.org/ver10/media/wsdl",
+                tt: "http://www.onvif.org/ver10/schema"
+            }
+        });
+        const res = await this.transport.post(this.mediaXAddr, xml, {
+            soapAction: opts?.soapAction ?? "http://www.onvif.org/ver10/media/wsdl/GetAudioOutputConfigurations",
+            ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs })
+        });
+        throwIfSoapFault(res.text, res.status);
+        return extractBlocks(res.text, "Configurations")
+            .filter(({ innerXml }) => /OutputToken|SendPrimacy|OutputLevel/i.test(innerXml))
+            .map(({ openTag, innerXml }): AudioOutputConfiguration | undefined => {
+            const token = extractAttribute(openTag, "token") ?? "";
+            if (!token)
+                return undefined;
+            const name = extractTagText(innerXml, "Name");
+            const useCount = toNumber(extractTagText(innerXml, "UseCount"));
+            const outputToken = extractTagText(innerXml, "OutputToken");
+            const sendPrimacy = extractTagText(innerXml, "SendPrimacy");
+            const outputLevel = toNumber(extractTagText(innerXml, "OutputLevel"));
+            const out: AudioOutputConfiguration = { token };
+            if (name !== undefined)
+                out.name = name;
+            if (useCount !== undefined)
+                out.useCount = useCount;
+            if (outputToken !== undefined)
+                out.outputToken = outputToken;
+            if (sendPrimacy !== undefined)
+                out.sendPrimacy = sendPrimacy;
+            if (outputLevel !== undefined)
+                out.outputLevel = outputLevel;
+            return out;
+        })
+            .filter((c): c is AudioOutputConfiguration => Boolean(c));
+    }
+    async setAudioOutputConfiguration(config: AudioOutputConfiguration, opts?: OnvifRequestOptions & {
+        forcePersistence?: boolean;
+    }): Promise<void> {
+        const force = opts?.forcePersistence !== false;
+        const parts = [
+            config.name !== undefined ? `<tt:Name>${escapeXml(config.name)}</tt:Name>` : "",
+            config.useCount !== undefined ? `<tt:UseCount>${config.useCount}</tt:UseCount>` : "",
+            config.outputToken !== undefined ? `<tt:OutputToken>${escapeXml(config.outputToken)}</tt:OutputToken>` : "",
+            config.sendPrimacy !== undefined ? `<tt:SendPrimacy>${escapeXml(config.sendPrimacy)}</tt:SendPrimacy>` : "",
+            config.outputLevel !== undefined ? `<tt:OutputLevel>${config.outputLevel}</tt:OutputLevel>` : ""
+        ].filter(Boolean).join("");
+        const body = `<trt:SetAudioOutputConfiguration xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">
+  <trt:Configuration token="${escapeXml(config.token)}">${parts}</trt:Configuration>
+  <trt:ForcePersistence>${force ? "true" : "false"}</trt:ForcePersistence>
+</trt:SetAudioOutputConfiguration>`;
+        const xml = buildSoapEnvelope({
+            body,
+            extraXmlns: {
+                trt: "http://www.onvif.org/ver10/media/wsdl",
+                tt: "http://www.onvif.org/ver10/schema"
+            }
+        });
+        const res = await this.transport.post(this.mediaXAddr, xml, {
+            soapAction: opts?.soapAction ?? "http://www.onvif.org/ver10/media/wsdl/SetAudioOutputConfiguration",
+            ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs })
+        });
+        throwIfSoapFault(res.text, res.status);
     }
 }
 function escapeXml(s: string): string {

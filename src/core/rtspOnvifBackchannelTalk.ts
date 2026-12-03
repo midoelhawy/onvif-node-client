@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { Readable } from "node:stream";
 import { URL } from "node:url";
+import { engageClientSendPrimacy } from "./halfDuplexOutput.js";
+import type { OnvifClientOptions } from "../types/options.js";
 const ONVIF_BACKCHANNEL = "www.onvif.org/ver20/backchannel";
 const UA = "onvif-node-client";
 export interface ParsedSdpTrack {
@@ -399,10 +401,10 @@ class RtspInterleavedSession {
         this.socket.write(rtp);
     }
 }
-function buildRtpPacket(seq: number, ts: number, ssrc: number, pt: number, payload: Buffer): Buffer {
+function buildRtpPacket(seq: number, ts: number, ssrc: number, pt: number, payload: Buffer, marker = false): Buffer {
     const hdr = Buffer.alloc(12);
     hdr[0] = 0x80;
-    hdr[1] = pt & 0x7f;
+    hdr[1] = (pt & 0x7f) | (marker ? 0x80 : 0);
     hdr.writeUInt16BE(seq & 0xffff, 2);
     hdr.writeUInt32BE(ts >>> 0, 4);
     hdr.writeUInt32BE(ssrc >>> 0, 8);
@@ -615,6 +617,12 @@ export async function talkOnvifBackchannelPcmu(opts: {
     connectTimeoutMs?: number;
     skipRecvOnlySetup?: boolean;
     onNumber?: (n: number) => void;
+    /**
+     * ONVIF HTTP endpoint. When set, outputs whose `SendPrimacy` is exactly `HalfDuplex/Server`
+     * are switched to `Client` for this call and restored afterwards. Omit it for speakers
+     * that already play backchannel audio: nothing is written.
+     */
+    device?: OnvifClientOptions;
 }): Promise<TalkOnvifBackchannelResult> {
     const urlObj = new URL(opts.rtspContentUrl);
     if (urlObj.protocol !== "rtsp:") {
@@ -622,6 +630,9 @@ export async function talkOnvifBackchannelPcmu(opts: {
     }
     const host = urlObj.hostname;
     const port = urlObj.port ? Number(urlObj.port) : 554;
+    const restoreSendPrimacy = opts.device
+        ? await engageClientSendPrimacy(opts.device).catch(() => async () => undefined)
+        : async () => undefined;
     const sock = new net.Socket();
     try {
         await new Promise<void>((resolve, reject) => {
@@ -748,6 +759,7 @@ export async function talkOnvifBackchannelPcmu(opts: {
         const stderr: Buffer[] = [];
         ff.stderr.on("data", (d: Buffer) => stderr.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
         let audioBuf = Buffer.alloc(0);
+        let markNext = true;
         ff.stdout.on("data", (d: Buffer) => {
             audioBuf = Buffer.concat([audioBuf, d]);
         });
@@ -758,7 +770,8 @@ export async function talkOnvifBackchannelPcmu(opts: {
                 while (audioBuf.length >= samplesPerPacket) {
                     const payload = audioBuf.subarray(0, samplesPerPacket);
                     audioBuf = audioBuf.subarray(samplesPerPacket);
-                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload);
+                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload, markNext);
+                    markNext = false;
                     session.writeInterleavedRtp(sendRtpChannel, rtp);
                     seq = (seq + 1) & 0xffff;
                     ts = (ts + samplesPerPacket) >>> 0;
@@ -770,7 +783,8 @@ export async function talkOnvifBackchannelPcmu(opts: {
                 while (audioBuf.length >= samplesPerPacket) {
                     const payload = audioBuf.subarray(0, samplesPerPacket);
                     audioBuf = audioBuf.subarray(samplesPerPacket);
-                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload);
+                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload, markNext);
+                    markNext = false;
                     session.writeInterleavedRtp(sendRtpChannel, rtp);
                     seq = (seq + 1) & 0xffff;
                     ts = (ts + samplesPerPacket) >>> 0;
@@ -796,6 +810,7 @@ export async function talkOnvifBackchannelPcmu(opts: {
     }
     finally {
         sock.destroy();
+        await restoreSendPrimacy();
     }
 }
 export type LiveOnvifBackchannelTalk = {
@@ -898,6 +913,7 @@ export async function openLiveOnvifBackchannelTalk(opts: {
         let seq = crypto.randomBytes(2).readUInt16BE(0) & 0xffff;
         let ts = crypto.randomBytes(4).readUInt32BE(0) >>> 0;
         let pcmBuf = Buffer.alloc(0);
+        let markNext = true;
         const samplesPerPacket = 160;
         const pump = setInterval(() => {
             if (closed)
@@ -911,6 +927,8 @@ export async function openLiveOnvifBackchannelTalk(opts: {
             pushPcm16le(chunk: Buffer): void {
                 if (closed || !chunk.length)
                     return;
+                if (pcmBuf.length === 0)
+                    markNext = true;
                 pcmBuf = Buffer.concat([pcmBuf, chunk]);
                 while (pcmBuf.length >= samplesPerPacket * 2) {
                     const frame = pcmBuf.subarray(0, samplesPerPacket * 2);
@@ -919,7 +937,8 @@ export async function openLiveOnvifBackchannelTalk(opts: {
                     for (let i = 0; i < samplesPerPacket; i++) {
                         payload[i] = encode(frame.readInt16LE(i * 2));
                     }
-                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload);
+                    const rtp = buildRtpPacket(seq, ts, ssrc, pt, payload, markNext);
+                    markNext = false;
                     session.writeInterleavedRtp(sendRtpChannel, rtp);
                     seq = (seq + 1) & 0xffff;
                     ts = (ts + samplesPerPacket) >>> 0;

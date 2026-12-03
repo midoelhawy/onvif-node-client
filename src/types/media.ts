@@ -23,3 +23,13 @@ export interface StreamUri {
     invalidAfterReboot?: boolean;
     timeout?: string;
 }
+/** Media `GetAudioOutputConfigurations` entry, including half-duplex `SendPrimacy`. */
+export interface AudioOutputConfiguration {
+    token: string;
+    name?: string;
+    useCount?: number;
+    outputToken?: string;
+    /** e.g. `www.onvif.org/ver20/HalfDuplex/Server` or `.../Client` */
+    sendPrimacy?: string;
+    outputLevel?: number;
+}

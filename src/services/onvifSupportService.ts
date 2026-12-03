@@ -77,6 +77,10 @@ export class OnvifSupportService {
         else {
             hints.push("No Device IO audio outputs — talk usually goes through Media RTSP backchannel.");
         }
+        const outputConfigs = await client.getAudioOutputConfigurations().catch(() => []);
+        if (outputConfigs.some((c) => /\/HalfDuplex\/Server$/i.test(c.sendPrimacy ?? ""))) {
+            hints.push("Half-duplex SendPrimacy is Server, so this speaker ignores backchannel audio. Talk switches only those outputs to Client for the session and restores them afterwards.");
+        }
         const backchannelNotes: string[] = [];
         let preparedRtsp: string | undefined = this.opts.rtspUrl?.trim();
         if (!preparedRtsp) {

@@ -343,6 +343,8 @@ The report is **reusable**: pass it to `OnvifBackchannelAudioService.open({ supp
 
 Opens an ONVIF RTSP backchannel session (TCP interleaved), accepts PCM, and sends it to the speaker.
 
+Half-duplex outputs whose `SendPrimacy` is exactly `HalfDuplex/Server` (Tonmind K36T) ignore client audio even when RTSP succeeds. `open()` detects that case, switches only those outputs to `Client` for the session, and restores the previous value on `close()`. Outputs on `Client`, `Auto`, or without `SendPrimacy` are not written. Pass `alignHalfDuplex: false` to skip the check. The first RTP packet of each talkspurt has the marker bit set.
+
 ```ts
 import { OnvifBackchannelAudioService } from "onvif-node-client";
 
@@ -376,6 +378,7 @@ const { recordingPath } = await session.close();
 | `recordTo`          | —                 | `.ogg` file path or directory        |
 | `skipRecvOnlySetup` | `true`            | Skip SETUP for recv-only video/audio |
 | `connectTimeoutMs`  | `timeoutMs` / 15s | RTSP TCP connect timeout             |
+| `alignHalfDuplex`   | `true`            | When `SendPrimacy` is `Server`, switch to `Client` for this session, then restore. `false` skips it |
 
 
 
@@ -847,7 +850,10 @@ const r = await talkOnvifBackchannelPcmu({
   audio: "numbers", // "tone" | "tick" | "numbers" | "mic"
   seconds: 10,
   skipRecvOnlySetup: true,
-  onNumber: (n) => console.log("digit", n)
+  onNumber: (n) => console.log("digit", n),
+  // Opt-in for half-duplex speakers on SendPrimacy=Server (see `conn` above).
+  // Omit `device` for speakers that already play backchannel audio.
+  device: conn
 });
 console.log(r.ok, r.message);
 ```
