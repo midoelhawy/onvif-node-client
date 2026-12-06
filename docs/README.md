@@ -27,7 +27,7 @@ import { … } from "onvif-node-client";
 - device clock: `getSystemDateAndTime`, `setSystemDateAndTime`, `syncSystemDateAndTime` (`SystemDateAndTime`, `SyncSystemDateAndTimeResult`, `SetSystemDateAndTimeOptions`, `SyncSystemDateAndTimeOptions`)
 - device reboot: `systemReboot()`
 - support report: `OnvifSupportService.discover()` → `features`, `relays`, `digitalInputs`, `osds`
-- relays: `getRelayOutputs`, `setRelayOutputSettings`, `setRelayOutputState`, `getDigitalInputs` (`RelayOutput`, `RelayOutputSettings`, `DigitalInput`)
+- relays: `getRelayOutputs`, `getRelayStates`, `listenToRelayStates`, `setRelayOutputSettings`, `setRelayOutputState`, `getDigitalInputs` (`RelayOutput`, `RelayState`, `RelayOutputSettings`, `DigitalInput`)
 - OSD: `getOsds`, `setOsd`, `createOsd`, `deleteOsd` (`OnvifOsd`)
 
 ## RTSP / recording utils

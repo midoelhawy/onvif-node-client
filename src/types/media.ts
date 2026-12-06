@@ -67,6 +67,11 @@ export interface OnvifOsd {
 export type RelayMode = "Monostable" | "Bistable";
 export type RelayIdleState = "open" | "closed";
 export type RelayLogicalState = "active" | "inactive";
+/** Live ONVIF logical state of one relay. `active` means the output is energized. */
+export interface RelayState {
+    token: string;
+    logicalState: RelayLogicalState;
+}
 export interface RelayOutput {
     token: string;
     mode?: RelayMode;

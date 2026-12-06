@@ -78,6 +78,36 @@ export class EventsService {
             out.terminationTime = tt;
         return out;
     }
+    async unsubscribe(pullPointXAddr: string, opts?: {
+        timeoutMs?: number;
+    }): Promise<void> {
+        const body = `<wsnt:Unsubscribe xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"/>`;
+        const xml = buildSoapEnvelope({
+            body,
+            extraXmlns: { wsnt: "http://docs.oasis-open.org/wsn/b-2" }
+        });
+        const res = await this.transport.post(pullPointXAddr, xml, {
+            soapAction: "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest",
+            ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs })
+        });
+        throwIfSoapFault(res.text, res.status);
+    }
+    async renew(pullPointXAddr: string, terminationTime: string, opts?: {
+        timeoutMs?: number;
+    }): Promise<void> {
+        const body = `<wsnt:Renew xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2">
+  <wsnt:TerminationTime>${escapeXml(terminationTime)}</wsnt:TerminationTime>
+</wsnt:Renew>`;
+        const xml = buildSoapEnvelope({
+            body,
+            extraXmlns: { wsnt: "http://docs.oasis-open.org/wsn/b-2" }
+        });
+        const res = await this.transport.post(pullPointXAddr, xml, {
+            soapAction: "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest",
+            ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs })
+        });
+        throwIfSoapFault(res.text, res.status);
+    }
 }
 function escapeXml(s: string): string {
     return s

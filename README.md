@@ -600,20 +600,78 @@ console.log(message ?? "reboot requested");
 
 ### Relays
 
-`active` energizes the output. On a bistable relay it stays there until `inactive`. Settings can be rewritten without changing the logical state. Devices that reject `RelayOutputToken` are retried with `RelayOutput token="..."`.
+`getRelayOutputs()` lists each output and how it is configured: `mode` (`Bistable` or `Monostable`), `delayTime` (for example `PT10S`), and `idleState` (`open` or `closed`). `idleState` is the contact position at rest. It does not say whether the relay is energized right now.
 
 ```ts
 const relays = await client.getRelayOutputs();
 // [{ token: "RELAY_OUTPUT_004", mode: "Bistable", delayTime: "PT10S", idleState: "closed" }]
-
-await client.setRelayOutputState(relays[0].token, "active");
-await client.setRelayOutputState(relays[0].token, "inactive");
 
 await client.setRelayOutputSettings(relays[0].token, {
   mode: "Monostable",
   delayTime: "PT5S",
   idleState: "open"
 });
+```
+
+`setRelayOutputState(token, "active")` energizes the output. `"inactive"` returns it to `idleState`. A bistable output stays there until the next call. A monostable output returns to idle after `delayTime`. Devices that reject `RelayOutputToken` are retried with `RelayOutput token="..."`.
+
+```ts
+await client.setRelayOutputState("RELAY_OUTPUT_004", "active");
+await client.setRelayOutputState("RELAY_OUTPUT_004", "inactive");
+```
+
+#### Relay state
+
+The live state comes from the ONVIF property event `tns1:Device/Trigger/Relay`. Both calls below need the Events service and return:
+
+```ts
+type RelayState = {
+  token: string;
+  logicalState: "active" | "inactive";
+};
+```
+
+`active` means the output is energized. `inactive` means it is at rest.
+
+**One shot.** `getRelayStates()` opens a short subscription, reads every relay once, and closes it. Use this when you only need the state at this moment.
+
+```ts
+const states = await client.getRelayStates();
+// [
+//   { token: "RELAY_OUTPUT_037", logicalState: "inactive" },
+//   { token: "RELAY_OUTPUT_004", logicalState: "inactive" }
+// ]
+
+const door = states.find((state) => state.token === "RELAY_OUTPUT_004");
+if (door?.logicalState === "active") {
+  console.log("door relay is energized");
+}
+```
+
+**Real time.** `listenToRelayStates()` keeps the subscription open. The first events are the current state of each relay. Later events are the changes. The subscription is renewed while the loop runs and closed when the loop stops. `signal` ends the listen. `pullTimeout` is how long one pull waits when nothing has changed (default `PT5S`); a change is delivered as soon as the device sends it.
+
+```ts
+const ac = new AbortController();
+setTimeout(() => ac.abort(), 10 * 60 * 1000);
+
+for await (const state of client.listenToRelayStates({
+  signal: ac.signal,
+  pullTimeout: "PT5S"
+})) {
+  console.log(new Date().toISOString(), state.token, state.logicalState);
+  // 2026-12-06T19:36:00.000Z RELAY_OUTPUT_004 inactive
+  // 2026-12-06T19:36:00.000Z RELAY_OUTPUT_037 inactive
+  // 2026-12-06T19:41:12.000Z RELAY_OUTPUT_004 active
+}
+```
+
+Follow a single output:
+
+```ts
+for await (const state of client.listenToRelayStates({ signal: ac.signal })) {
+  if (state.token !== "RELAY_OUTPUT_004") continue;
+  console.log("door relay", state.logicalState);
+}
 ```
 
 ### On-screen display
@@ -653,9 +711,11 @@ await client.deleteOsd(created);
 | `getAdvertisedCapabilityEndpoints()`      | XAddr table                         |
 | `getServiceDirectory()`                   | GetServices                         |
 | `getAudioOutputSummaries()`               | Device IO audio outputs             |
-| `getRelayOutputs()`                       | Relay tokens, mode, idle state      |
+| `getRelayOutputs()`                       | Relay configuration: mode, delay, idle contact |
+| `getRelayStates()`                        | One-shot live state, `active` or `inactive` |
+| `listenToRelayStates()`                   | Real-time iterator; first events are the current state, then each change |
 | `setRelayOutputSettings()`                | Mode, delay, idle state             |
-| `setRelayOutputState()`                   | `active` or `inactive`              |
+| `setRelayOutputState()`                   | Energize (`active`) or return to idle (`inactive`) |
 | `getDigitalInputs()`                      | Digital input tokens                |
 | `getOsds()` / `setOsd()`                  | Read and update on-screen text      |
 | `createOsd()` / `deleteOsd()`             | Add or remove an overlay            |

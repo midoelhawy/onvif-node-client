@@ -7,7 +7,8 @@ import type {
     SyncSystemDateAndTimeResult,
     SystemDateAndTime
 } from "./types/device.js";
-import type { AudioOutputConfiguration, DigitalInput, MediaProfile, MediaProfileSummary, OnvifOsd, RelayLogicalState, RelayOutput, RelayOutputSettings, StreamUri, VideoSourceSummary } from "./types/media.js";
+import type { AudioOutputConfiguration, DigitalInput, MediaProfile, MediaProfileSummary, OnvifOsd, RelayLogicalState, RelayOutput, RelayOutputSettings, RelayState, StreamUri, VideoSourceSummary } from "./types/media.js";
+import { eventMessageToJson } from "./core/eventsParser.js";
 import type { OnvifServices } from "./types/services.js";
 import { DeviceService } from "./services/deviceService.js";
 import { MediaService } from "./services/mediaService.js";
@@ -17,7 +18,7 @@ import { ImagingService, type ImagingSettingsSummary } from "./services/imagingS
 import { PtzService } from "./services/ptzService.js";
 import { AnalyticsService } from "./services/analyticsService.js";
 import { OnvifTransport } from "./transport/transport.js";
-import type { EventListenerOptions, PullMessagesResult, PullPointSubscription } from "./types/events.js";
+import type { EventListenerOptions, EventMessage, PullMessagesResult, PullPointSubscription } from "./types/events.js";
 import { parseCapabilityEndpointsFromGetCapabilitiesXml } from "./core/capabilitiesParse.js";
 import type { OnvifServiceDirectoryEntry } from "./services/deviceService.js";
 import { probeRtspBackchannelDescribe, type RtspBackchannelProbeResult } from "./core/rtspBackchannelProbe.js";
@@ -328,6 +329,107 @@ export class OnvifClient {
         const dio = await this.requireDeviceIo();
         return dio.setRelayOutputState(token, logicalState, opts);
     }
+    /**
+     * Current relay logical state (`active` or `inactive`) from the ONVIF property event.
+     * One short pull-point read, then the subscription is closed.
+     */
+    async getRelayStates(opts?: OnvifRequestOptions): Promise<RelayState[]> {
+        await this.ensureInit();
+        if (!this.eventsSvc)
+            throw new Error("Device has no Events service");
+        const timeoutMs = opts?.timeoutMs ?? 8000;
+        const sub = await this.createPullPointSubscription({ initialTerminationTime: "PT10S", timeoutMs });
+        if (!sub?.referenceAddress)
+            throw new Error("Events subscription was not created");
+        try {
+            const pulled = await this.pullMessages(sub.referenceAddress, {
+                timeout: "PT1S",
+                messageLimit: 50,
+                timeoutMs
+            });
+            const byToken = new Map<string, RelayLogicalState>();
+            for (const message of pulled?.messages ?? []) {
+                const state = relayStateFromMessage(message);
+                if (state)
+                    byToken.set(state.token, state.logicalState);
+            }
+            return [...byToken].map(([token, logicalState]) => ({ token, logicalState }));
+        }
+        finally {
+            await this.eventsSvc.unsubscribe(sub.referenceAddress, { timeoutMs }).catch(() => undefined);
+        }
+    }
+    /**
+     * Live relay changes. The first events are the current state; later events are transitions.
+     * The subscription is renewed while the iterator runs and closed when it stops.
+     * Pass `signal` from an AbortController to end the listen.
+     */
+    async *listenToRelayStates(opts?: {
+        signal?: AbortSignal;
+        pullTimeout?: string;
+        requestTimeoutMs?: number;
+    }): AsyncGenerator<RelayState, void, void> {
+        await this.ensureInit();
+        if (!this.eventsSvc)
+            throw new Error("Device has no Events service");
+        const signal = opts?.signal;
+        const pullTimeout = opts?.pullTimeout ?? "PT5S";
+        const requestTimeoutMs = opts?.requestTimeoutMs ?? 20000;
+        const termination = "PT60S";
+        let pullPoint: string | undefined;
+        let renewAt = 0;
+        const close = async (): Promise<void> => {
+            const current = pullPoint;
+            pullPoint = undefined;
+            if (current)
+                await this.eventsSvc?.unsubscribe(current, { timeoutMs: requestTimeoutMs }).catch(() => undefined);
+        };
+        try {
+            while (!signal?.aborted) {
+                if (!pullPoint) {
+                    const sub = await this.createPullPointSubscription({
+                        initialTerminationTime: termination,
+                        timeoutMs: requestTimeoutMs
+                    });
+                    if (!sub?.referenceAddress)
+                        throw new Error("Events subscription was not created");
+                    pullPoint = sub.referenceAddress;
+                    renewAt = Date.now() + 40_000;
+                }
+                else if (Date.now() >= renewAt) {
+                    try {
+                        await this.eventsSvc.renew(pullPoint, termination, { timeoutMs: requestTimeoutMs });
+                        renewAt = Date.now() + 40_000;
+                    }
+                    catch {
+                        await close();
+                        continue;
+                    }
+                }
+                try {
+                    const pulled = await this.pullMessages(pullPoint, {
+                        timeout: pullTimeout,
+                        messageLimit: 20,
+                        timeoutMs: requestTimeoutMs
+                    });
+                    for (const message of pulled?.messages ?? []) {
+                        if (signal?.aborted)
+                            return;
+                        const state = relayStateFromMessage(message);
+                        if (state)
+                            yield state;
+                    }
+                }
+                catch {
+                    await close();
+                    await sleep(500);
+                }
+            }
+        }
+        finally {
+            await close();
+        }
+    }
     async getDigitalInputs(opts?: OnvifRequestOptions): Promise<DigitalInput[]> {
         const dio = await this.requireDeviceIo();
         return dio.getDigitalInputs(opts);
@@ -526,6 +628,16 @@ export {
     parsePosixStdUtcPlusMinutes
 } from "./core/onvifTimeZone.js";
 
+function relayStateFromMessage(message: EventMessage): RelayState | undefined {
+    const event = eventMessageToJson(message);
+    if (!event.topic || !/\/Relay$/i.test(event.topic))
+        return undefined;
+    const token = event.source?.find((item) => item.name === "RelayToken")?.value;
+    const state = event.data?.find((item) => item.name === "LogicalState")?.value;
+    if (!token || (state !== "active" && state !== "inactive"))
+        return undefined;
+    return { token, logicalState: state };
+}
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
