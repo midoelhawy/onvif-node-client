@@ -16,7 +16,7 @@ import { … } from "onvif-node-client";
 - `OnvifSupportService`
 - `OnvifBackchannelAudioService`
 - `parseOnvifScopes` / `OnvifScopeInfo`
-- types: `OnvifDiscoveredDevice`, `OnvifNetworkScanOptions`, `OnvifNetworkScanResult`, `OnvifDeviceSupportReport`, `OnvifBackchannelAudioSession`, `OnvifBackchannelAudioOpenOptions`, `OnvifDeviceConnectionOptions`
+- types: `OnvifDiscoveredDevice`, `OnvifNetworkScanOptions`, `OnvifNetworkScanResult`, `OnvifDeviceSupportReport`, `OnvifFeatureStatus`, `OnvifBackchannelAudioSession`, `OnvifBackchannelAudioOpenOptions`, `OnvifDeviceConnectionOptions`
 - `expandCidrOrRange`
 
 ## Client & types
@@ -26,6 +26,9 @@ import { … } from "onvif-node-client";
 - media / events / device / soap types
 - device clock: `getSystemDateAndTime`, `setSystemDateAndTime`, `syncSystemDateAndTime` (`SystemDateAndTime`, `SyncSystemDateAndTimeResult`, `SetSystemDateAndTimeOptions`, `SyncSystemDateAndTimeOptions`)
 - device reboot: `systemReboot()`
+- support report: `OnvifSupportService.discover()` → `features`, `relays`, `digitalInputs`, `osds`
+- relays: `getRelayOutputs`, `setRelayOutputSettings`, `setRelayOutputState`, `getDigitalInputs` (`RelayOutput`, `RelayOutputSettings`, `DigitalInput`)
+- OSD: `getOsds`, `setOsd`, `createOsd`, `deleteOsd` (`OnvifOsd`)
 
 ## RTSP / recording utils
 

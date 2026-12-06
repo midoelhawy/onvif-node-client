@@ -307,6 +307,12 @@ console.log(report.profiles);
 console.log(report.streams);
 console.log(report.audioOutputs);
 console.log(report.hints);
+
+for (const feature of report.features) {
+  console.log(feature.supported ? "yes" : "no ", feature.name, "—", feature.summary);
+}
+console.log(report.relays);
+console.log(report.osds);
 ```
 
 
@@ -325,6 +331,10 @@ console.log(report.hints);
 | `profiles`              | Media profiles | Video/audio encoder when present     |
 | `streams`               | `GetStreamUri` | RTSP URIs (credentials masked)       |
 | `audioOutputs`          | token[]        | Device IO `GetAudioOutputs`          |
+| `features`              | list           | Supported / not supported for video, microphone, speaker, snapshot, imaging, OSD, relays, digital inputs, PTZ, events, analytics |
+| `relays`                | relay[]        | Device IO relay outputs              |
+| `digitalInputs`         | input[]        | Device IO digital inputs             |
+| `osds`                  | OSD[]          | Text and image overlays              |
 | `backchannel.supported` | `boolean`      | SDP has `m=audio` + `a=sendonly`     |
 | `backchannel.rtspUrl`   | `string?`      | Prepared RTSP URL (for talk reuse)   |
 | `backchannel.g711`      | `PCMU`/`PCMA`? | Codec from SDP                       |
@@ -588,6 +598,45 @@ console.log(message ?? "reboot requested");
 
 
 
+### Relays
+
+`active` energizes the output. On a bistable relay it stays there until `inactive`. Settings can be rewritten without changing the logical state. Devices that reject `RelayOutputToken` are retried with `RelayOutput token="..."`.
+
+```ts
+const relays = await client.getRelayOutputs();
+// [{ token: "RELAY_OUTPUT_004", mode: "Bistable", delayTime: "PT10S", idleState: "closed" }]
+
+await client.setRelayOutputState(relays[0].token, "active");
+await client.setRelayOutputState(relays[0].token, "inactive");
+
+await client.setRelayOutputSettings(relays[0].token, {
+  mode: "Monostable",
+  delayTime: "PT5S",
+  idleState: "open"
+});
+```
+
+### On-screen display
+
+```ts
+const osds = await client.getOsds();
+const title = osds.find((osd) => osd.textString?.type === "Plain");
+if (title) {
+  await client.setOsd({
+    ...title,
+    textString: { ...title.textString!, plainText: "Ingresso" }
+  });
+}
+
+const created = await client.createOsd({
+  videoSourceConfigurationToken: title?.videoSourceConfigurationToken ?? "VideoSourceToken",
+  type: "Text",
+  position: { type: "LowerLeft" },
+  textString: { type: "Plain", plainText: "Aperto" }
+});
+await client.deleteOsd(created);
+```
+
 ### Main methods
 
 
@@ -604,6 +653,12 @@ console.log(message ?? "reboot requested");
 | `getAdvertisedCapabilityEndpoints()`      | XAddr table                         |
 | `getServiceDirectory()`                   | GetServices                         |
 | `getAudioOutputSummaries()`               | Device IO audio outputs             |
+| `getRelayOutputs()`                       | Relay tokens, mode, idle state      |
+| `setRelayOutputSettings()`                | Mode, delay, idle state             |
+| `setRelayOutputState()`                   | `active` or `inactive`              |
+| `getDigitalInputs()`                      | Digital input tokens                |
+| `getOsds()` / `setOsd()`                  | Read and update on-screen text      |
+| `createOsd()` / `deleteOsd()`             | Add or remove an overlay            |
 | `probeRtspAudioBackchannel()`             | DESCRIBE-only backchannel probe     |
 | `createPullPointSubscription()`           | Events PullPoint                    |
 | `pullMessages()`                          | Pull events                         |
@@ -837,6 +892,8 @@ const r = await probeRtspBackchannelDescribe(
 );
 console.log(r.sdpSuggestsAudioBackchannel, r.rtspStatusLine, r.notes);
 ```
+
+Credentials in the URL are sent as Basic. A `401` that carries a Digest challenge is followed by the same DESCRIBE with Digest, so a speaker that requires Digest is recognized on the second response. A device that accepts Basic still completes on the first request.
 
 
 

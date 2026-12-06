@@ -7,12 +7,15 @@ import type {
     SyncSystemDateAndTimeResult,
     SystemDateAndTime
 } from "./types/device.js";
-import type { AudioOutputConfiguration, MediaProfile, MediaProfileSummary, StreamUri } from "./types/media.js";
+import type { AudioOutputConfiguration, DigitalInput, MediaProfile, MediaProfileSummary, OnvifOsd, RelayLogicalState, RelayOutput, RelayOutputSettings, StreamUri, VideoSourceSummary } from "./types/media.js";
 import type { OnvifServices } from "./types/services.js";
 import { DeviceService } from "./services/deviceService.js";
 import { MediaService } from "./services/mediaService.js";
 import { EventsService } from "./services/eventsService.js";
 import { DeviceIoService } from "./services/deviceIoService.js";
+import { ImagingService, type ImagingSettingsSummary } from "./services/imagingService.js";
+import { PtzService } from "./services/ptzService.js";
+import { AnalyticsService } from "./services/analyticsService.js";
 import { OnvifTransport } from "./transport/transport.js";
 import type { EventListenerOptions, PullMessagesResult, PullPointSubscription } from "./types/events.js";
 import { parseCapabilityEndpointsFromGetCapabilitiesXml } from "./core/capabilitiesParse.js";
@@ -33,6 +36,10 @@ export class OnvifClient {
     private deviceSvc?: DeviceService;
     private mediaSvc?: MediaService;
     private eventsSvc?: EventsService;
+    private deviceIoSvc?: DeviceIoService | null;
+    private imagingSvc?: ImagingService | null;
+    private ptzSvc?: PtzService | null;
+    private analyticsSvc?: AnalyticsService | null;
     constructor(opts: OnvifClientOptions) {
         this.options = { ...opts };
         this.transport = new OnvifTransport(opts);
@@ -295,27 +302,97 @@ export class OnvifClient {
     async getAudioOutputSummaries(): Promise<Array<{
         token: string;
     }>> {
-        await this.ensureInit();
-        const xml = await this.deviceSvc!.getCapabilitiesResponseXml(this.options.timeoutMs === undefined ? undefined : { timeoutMs: this.options.timeoutMs });
-        const endpoints = parseCapabilityEndpointsFromGetCapabilitiesXml(xml);
-        let deviceIo = endpoints.find((e) => e.scope === "Extension/DeviceIO" || e.scope === "DeviceIO");
-        if (!deviceIo) {
-            const dir = await this.getServiceDirectory();
-            const fromServices = dir?.find((s) => /deviceIO\/wsdl/i.test(s.namespace));
-            if (fromServices) {
-                deviceIo = { scope: "DeviceIO", xAddr: fromServices.xAddr };
-            }
-        }
-        if (!deviceIo)
+        const dio = await this.deviceIo();
+        if (!dio)
             return [];
-        const url = this.normalizeXAddr(deviceIo.xAddr);
-        const dio = new DeviceIoService(this.transport, url);
         try {
             return await dio.getAudioOutputs({ timeoutMs: 20000 });
         }
         catch {
             return [];
         }
+    }
+    async getRelayOutputs(opts?: OnvifRequestOptions): Promise<RelayOutput[]> {
+        const dio = await this.requireDeviceIo();
+        return dio.getRelayOutputs(opts);
+    }
+    async setRelayOutputSettings(token: string, settings: RelayOutputSettings, opts?: OnvifRequestOptions): Promise<void> {
+        const dio = await this.requireDeviceIo();
+        return dio.setRelayOutputSettings(token, settings, opts);
+    }
+    /**
+     * `active` energizes the relay. `inactive` returns it to the configured idle state.
+     * On a bistable output this latches until the next call.
+     */
+    async setRelayOutputState(token: string, logicalState: RelayLogicalState, opts?: OnvifRequestOptions): Promise<void> {
+        const dio = await this.requireDeviceIo();
+        return dio.setRelayOutputState(token, logicalState, opts);
+    }
+    async getDigitalInputs(opts?: OnvifRequestOptions): Promise<DigitalInput[]> {
+        const dio = await this.requireDeviceIo();
+        return dio.getDigitalInputs(opts);
+    }
+    async getVideoSources(opts?: OnvifRequestOptions): Promise<VideoSourceSummary[]> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            return [];
+        return this.mediaSvc.getVideoSources(opts);
+    }
+    async getSnapshotUri(profileToken: string, opts?: OnvifRequestOptions): Promise<string | undefined> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            return undefined;
+        return this.mediaSvc.getSnapshotUri(profileToken, opts);
+    }
+    async getOsds(opts?: OnvifRequestOptions & {
+        configurationToken?: string;
+    }): Promise<OnvifOsd[]> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            throw new Error("Device has no Media service");
+        return this.mediaSvc.getOsds(opts?.configurationToken, opts);
+    }
+    async setOsd(osd: OnvifOsd, opts?: OnvifRequestOptions): Promise<void> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            throw new Error("Device has no Media service");
+        return this.mediaSvc.setOsd(osd, opts);
+    }
+    async createOsd(osd: OnvifOsd, opts?: OnvifRequestOptions): Promise<string> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            throw new Error("Device has no Media service");
+        return this.mediaSvc.createOsd(osd, opts);
+    }
+    async deleteOsd(token: string, opts?: OnvifRequestOptions): Promise<void> {
+        await this.ensureInit();
+        if (!this.mediaSvc)
+            throw new Error("Device has no Media service");
+        return this.mediaSvc.deleteOsd(token, opts);
+    }
+    async getImagingSettings(videoSourceToken: string, opts?: OnvifRequestOptions): Promise<ImagingSettingsSummary> {
+        const imaging = await this.imaging();
+        if (!imaging)
+            throw new Error("Device has no Imaging service");
+        return imaging.getImagingSettings(videoSourceToken, opts);
+    }
+    async getPtzConfigurations(opts?: OnvifRequestOptions): Promise<Array<{
+        token: string;
+        name?: string;
+    }>> {
+        const ptz = await this.ptz();
+        if (!ptz)
+            throw new Error("Device has no PTZ service");
+        return ptz.getConfigurations(opts);
+    }
+    async getAnalyticsModules(opts?: OnvifRequestOptions): Promise<Array<{
+        type?: string;
+        name?: string;
+    }>> {
+        const analytics = await this.analytics();
+        if (!analytics)
+            throw new Error("Device has no Analytics service");
+        return analytics.getAnalyticsModules(opts);
     }
     async getAudioOutputConfigurations(opts?: OnvifRequestOptions): Promise<AudioOutputConfiguration[]> {
         await this.ensureInit();
@@ -348,6 +425,70 @@ export class OnvifClient {
         if (!uri)
             return undefined;
         return probeRtspBackchannelDescribe(uri, { timeoutMs: opts?.timeoutMs ?? 10000 });
+    }
+    private async deviceIo(): Promise<DeviceIoService | undefined> {
+        await this.ensureInit();
+        if (this.deviceIoSvc !== undefined)
+            return this.deviceIoSvc ?? undefined;
+        const xml = await this.deviceSvc!.getCapabilitiesResponseXml(this.options.timeoutMs === undefined ? undefined : { timeoutMs: this.options.timeoutMs });
+        const endpoints = parseCapabilityEndpointsFromGetCapabilitiesXml(xml);
+        let found = endpoints.find((e) => e.scope === "Extension/DeviceIO" || e.scope === "DeviceIO");
+        if (!found) {
+            const dir = await this.getServiceDirectory();
+            const fromServices = dir?.find((s) => /deviceIO\/wsdl/i.test(s.namespace));
+            if (fromServices)
+                found = { scope: "DeviceIO", xAddr: fromServices.xAddr };
+        }
+        if (!found) {
+            this.deviceIoSvc = null;
+            return undefined;
+        }
+        this.deviceIoSvc = new DeviceIoService(this.transport, this.normalizeXAddr(found.xAddr));
+        return this.deviceIoSvc;
+    }
+    private async requireDeviceIo(): Promise<DeviceIoService> {
+        const dio = await this.deviceIo();
+        if (!dio)
+            throw new Error("Device has no DeviceIO service");
+        return dio;
+    }
+    private async imaging(): Promise<ImagingService | undefined> {
+        await this.ensureInit();
+        if (this.imagingSvc !== undefined)
+            return this.imagingSvc ?? undefined;
+        const endpoints = await this.getAdvertisedCapabilityEndpoints();
+        const found = endpoints.find((e) => e.scope === "Imaging");
+        if (!found) {
+            this.imagingSvc = null;
+            return undefined;
+        }
+        this.imagingSvc = new ImagingService(this.transport, found.normalizedXAddr);
+        return this.imagingSvc;
+    }
+    private async ptz(): Promise<PtzService | undefined> {
+        await this.ensureInit();
+        if (this.ptzSvc !== undefined)
+            return this.ptzSvc ?? undefined;
+        const endpoints = await this.getAdvertisedCapabilityEndpoints();
+        const found = endpoints.find((e) => e.scope === "PTZ");
+        if (!found) {
+            this.ptzSvc = null;
+            return undefined;
+        }
+        this.ptzSvc = new PtzService(this.transport, found.normalizedXAddr);
+        return this.ptzSvc;
+    }
+    private async analytics(): Promise<AnalyticsService | undefined> {
+        await this.ensureInit();
+        if (this.analyticsSvc !== undefined)
+            return this.analyticsSvc ?? undefined;
+        const xaddr = this.services?.analytics;
+        if (!xaddr) {
+            this.analyticsSvc = null;
+            return undefined;
+        }
+        this.analyticsSvc = new AnalyticsService(this.transport, xaddr);
+        return this.analyticsSvc;
     }
     private async ensureInit(): Promise<void> {
         if (this.deviceSvc)

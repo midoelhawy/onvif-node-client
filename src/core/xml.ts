@@ -10,6 +10,23 @@ export function extractAttribute(tagOpen: string, attrLocalName: string): string
     const m = tagOpen.match(re);
     return m?.[1]?.trim() || undefined;
 }
+/** Paired elements plus self-closing tags with the same local name. */
+export function extractElements(xml: string, localName: string): Array<{
+    openTag: string;
+    innerXml: string;
+}> {
+    const paired = extractBlocks(xml, localName);
+    const re = new RegExp(`<((?:[A-Za-z_][\\w.-]*:)?${escapeRe(localName)})\\b([^>]*)/>`, "gi");
+    const selfClosing: Array<{
+        openTag: string;
+        innerXml: string;
+    }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(xml))) {
+        selfClosing.push({ openTag: `<${m[1]}${m[2]}>`, innerXml: "" });
+    }
+    return [...paired, ...selfClosing];
+}
 export function extractBlocks(xml: string, localName: string): Array<{
     openTag: string;
     innerXml: string;

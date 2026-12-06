@@ -14,6 +14,7 @@ export type { OggRecorder } from "./core/oggRecorder.js";
 export { OnvifSupportService } from "./services/onvifSupportService.js";
 export { OnvifBackchannelAudioService } from "./services/onvifBackchannelAudioService.js";
 export type { OnvifBackchannelAudioOpenOptions, OnvifBackchannelAudioSession } from "./services/onvifBackchannelAudioService.js";
+export type { ImagingSettingsSummary } from "./services/imagingService.js";
 export { OnvifNetworkScanService } from "./services/onvifNetworkScanService.js";
 export { parseOnvifScopes } from "./core/onvifScopes.js";
 export type { OnvifScopeInfo } from "./core/onvifScopes.js";

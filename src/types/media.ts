@@ -33,3 +33,53 @@ export interface AudioOutputConfiguration {
     sendPrimacy?: string;
     outputLevel?: number;
 }
+export interface VideoSourceSummary {
+    token: string;
+    framerate?: number;
+    width?: number;
+    height?: number;
+}
+/** ONVIF Media OSD. `token` is omitted when creating a new overlay. */
+export interface OnvifOsd {
+    token?: string;
+    videoSourceConfigurationToken: string;
+    /** `Text`, `Image`, or a vendor value. */
+    type: string;
+    position?: {
+        type: string;
+        pos?: {
+            x: number;
+            y: number;
+        };
+    };
+    textString?: {
+        /** `Plain`, `Date`, `Time`, or `DateAndTime`. */
+        type: string;
+        plainText?: string;
+        dateFormat?: string;
+        timeFormat?: string;
+        fontSize?: number;
+    };
+    image?: {
+        imgPath: string;
+    };
+}
+export type RelayMode = "Monostable" | "Bistable";
+export type RelayIdleState = "open" | "closed";
+export type RelayLogicalState = "active" | "inactive";
+export interface RelayOutput {
+    token: string;
+    mode?: RelayMode;
+    /** ISO-8601 duration, for example `PT10S`. */
+    delayTime?: string;
+    idleState?: RelayIdleState;
+}
+export interface RelayOutputSettings {
+    mode: RelayMode;
+    delayTime: string;
+    idleState: RelayIdleState;
+}
+export interface DigitalInput {
+    token: string;
+    idleState?: RelayIdleState;
+}
