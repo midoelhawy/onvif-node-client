@@ -674,6 +674,51 @@ for await (const state of client.listenToRelayStates({ signal: ac.signal })) {
 }
 ```
 
+### Digital inputs
+
+`getDigitalInputs()` lists the inputs and the contact position at rest (`idleState`: `open` or `closed`). The live state is the property event `tns1:Device/Trigger/DigitalInput`. `logicalState` is `active` when the input is asserted and `inactive` when it is at rest. Both calls need the Events service.
+
+**One shot.** `getDigitalInputStates()` reads every input once and closes the subscription.
+
+```ts
+const inputs = await client.getDigitalInputStates();
+// [
+//   { token: "DIGIT_INPUT_040", logicalState: "inactive" },
+//   { token: "DIGIT_INPUT_047", logicalState: "inactive" },
+//   { token: "DIGIT_INPUT_001", logicalState: "inactive" }
+// ]
+
+const button = inputs.find((input) => input.token === "DIGIT_INPUT_001");
+if (button?.logicalState === "active") {
+  console.log("input is asserted");
+}
+```
+
+**Real time.** `listenToDigitalInputStates()` stays open. The first events are the current state of each input. Later events are the changes. Stop it with `signal`.
+
+```ts
+const ac = new AbortController();
+setTimeout(() => ac.abort(), 10 * 60 * 1000);
+
+for await (const state of client.listenToDigitalInputStates({
+  signal: ac.signal,
+  pullTimeout: "PT5S"
+})) {
+  console.log(new Date().toISOString(), state.token, state.logicalState);
+  // 2026-12-06T20:18:00.000Z DIGIT_INPUT_000 inactive
+  // 2026-12-06T20:18:04.000Z DIGIT_INPUT_000 active
+}
+```
+
+Follow one input, for example the front-panel button once you know its token:
+
+```ts
+for await (const state of client.listenToDigitalInputStates({ signal: ac.signal })) {
+  if (state.token !== "DIGIT_INPUT_000") continue;
+  console.log("button", state.logicalState);
+}
+```
+
 ### On-screen display
 
 ```ts
@@ -716,7 +761,9 @@ await client.deleteOsd(created);
 | `listenToRelayStates()`                   | Real-time iterator; first events are the current state, then each change |
 | `setRelayOutputSettings()`                | Mode, delay, idle state             |
 | `setRelayOutputState()`                   | Energize (`active`) or return to idle (`inactive`) |
-| `getDigitalInputs()`                      | Digital input tokens                |
+| `getDigitalInputs()`                      | Input tokens and idle contact       |
+| `getDigitalInputStates()`                 | One-shot live state, `active` or `inactive` |
+| `listenToDigitalInputStates()`            | Real-time iterator; first events are the current state, then each change |
 | `getOsds()` / `setOsd()`                  | Read and update on-screen text      |
 | `createOsd()` / `deleteOsd()`             | Add or remove an overlay            |
 | `probeRtspAudioBackchannel()`             | DESCRIBE-only backchannel probe     |

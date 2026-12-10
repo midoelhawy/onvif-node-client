@@ -7,7 +7,7 @@ import type {
     SyncSystemDateAndTimeResult,
     SystemDateAndTime
 } from "./types/device.js";
-import type { AudioOutputConfiguration, DigitalInput, MediaProfile, MediaProfileSummary, OnvifOsd, RelayLogicalState, RelayOutput, RelayOutputSettings, RelayState, StreamUri, VideoSourceSummary } from "./types/media.js";
+import type { AudioOutputConfiguration, DigitalInput, DigitalInputState, MediaProfile, MediaProfileSummary, OnvifOsd, RelayLogicalState, RelayOutput, RelayOutputSettings, RelayState, StreamUri, VideoSourceSummary } from "./types/media.js";
 import { eventMessageToJson } from "./core/eventsParser.js";
 import type { OnvifServices } from "./types/services.js";
 import { DeviceService } from "./services/deviceService.js";
@@ -30,6 +30,11 @@ import {
     toLocalDateTimeParts,
     wallClockSkewMs
 } from "./core/onvifTimeZone.js";
+type TriggerListenOptions = {
+    signal?: AbortSignal;
+    pullTimeout?: string;
+    requestTimeoutMs?: number;
+};
 export class OnvifClient {
     readonly options: Required<Pick<OnvifClientOptions, "host">> & OnvifClientOptions;
     private readonly transport: OnvifTransport;
@@ -334,100 +339,48 @@ export class OnvifClient {
      * One short pull-point read, then the subscription is closed.
      */
     async getRelayStates(opts?: OnvifRequestOptions): Promise<RelayState[]> {
-        await this.ensureInit();
-        if (!this.eventsSvc)
-            throw new Error("Device has no Events service");
-        const timeoutMs = opts?.timeoutMs ?? 8000;
-        const sub = await this.createPullPointSubscription({ initialTerminationTime: "PT10S", timeoutMs });
-        if (!sub?.referenceAddress)
-            throw new Error("Events subscription was not created");
-        try {
-            const pulled = await this.pullMessages(sub.referenceAddress, {
-                timeout: "PT1S",
-                messageLimit: 50,
-                timeoutMs
-            });
-            const byToken = new Map<string, RelayLogicalState>();
-            for (const message of pulled?.messages ?? []) {
-                const state = relayStateFromMessage(message);
-                if (state)
-                    byToken.set(state.token, state.logicalState);
-            }
-            return [...byToken].map(([token, logicalState]) => ({ token, logicalState }));
+        const byToken = new Map<string, RelayLogicalState>();
+        for (const message of await this.readTriggerSnapshot(opts?.timeoutMs ?? 8000)) {
+            const state = relayStateFromMessage(message);
+            if (state)
+                byToken.set(state.token, state.logicalState);
         }
-        finally {
-            await this.eventsSvc.unsubscribe(sub.referenceAddress, { timeoutMs }).catch(() => undefined);
-        }
+        return [...byToken].map(([token, logicalState]) => ({ token, logicalState }));
     }
     /**
      * Live relay changes. The first events are the current state; later events are transitions.
      * The subscription is renewed while the iterator runs and closed when it stops.
      * Pass `signal` from an AbortController to end the listen.
      */
-    async *listenToRelayStates(opts?: {
-        signal?: AbortSignal;
-        pullTimeout?: string;
-        requestTimeoutMs?: number;
-    }): AsyncGenerator<RelayState, void, void> {
-        await this.ensureInit();
-        if (!this.eventsSvc)
-            throw new Error("Device has no Events service");
-        const signal = opts?.signal;
-        const pullTimeout = opts?.pullTimeout ?? "PT5S";
-        const requestTimeoutMs = opts?.requestTimeoutMs ?? 20000;
-        const termination = "PT60S";
-        let pullPoint: string | undefined;
-        let renewAt = 0;
-        const close = async (): Promise<void> => {
-            const current = pullPoint;
-            pullPoint = undefined;
-            if (current)
-                await this.eventsSvc?.unsubscribe(current, { timeoutMs: requestTimeoutMs }).catch(() => undefined);
-        };
-        try {
-            while (!signal?.aborted) {
-                if (!pullPoint) {
-                    const sub = await this.createPullPointSubscription({
-                        initialTerminationTime: termination,
-                        timeoutMs: requestTimeoutMs
-                    });
-                    if (!sub?.referenceAddress)
-                        throw new Error("Events subscription was not created");
-                    pullPoint = sub.referenceAddress;
-                    renewAt = Date.now() + 40_000;
-                }
-                else if (Date.now() >= renewAt) {
-                    try {
-                        await this.eventsSvc.renew(pullPoint, termination, { timeoutMs: requestTimeoutMs });
-                        renewAt = Date.now() + 40_000;
-                    }
-                    catch {
-                        await close();
-                        continue;
-                    }
-                }
-                try {
-                    const pulled = await this.pullMessages(pullPoint, {
-                        timeout: pullTimeout,
-                        messageLimit: 20,
-                        timeoutMs: requestTimeoutMs
-                    });
-                    for (const message of pulled?.messages ?? []) {
-                        if (signal?.aborted)
-                            return;
-                        const state = relayStateFromMessage(message);
-                        if (state)
-                            yield state;
-                    }
-                }
-                catch {
-                    await close();
-                    await sleep(500);
-                }
-            }
+    async *listenToRelayStates(opts?: TriggerListenOptions): AsyncGenerator<RelayState, void, void> {
+        for await (const message of this.listenToTriggerMessages(opts)) {
+            const state = relayStateFromMessage(message);
+            if (state)
+                yield state;
         }
-        finally {
-            await close();
+    }
+    /**
+     * Current logical state of each digital input. One short pull-point read, then the subscription is closed.
+     * `active` means the input is asserted; `inactive` means it is at rest.
+     */
+    async getDigitalInputStates(opts?: OnvifRequestOptions): Promise<DigitalInputState[]> {
+        const byToken = new Map<string, DigitalInputState["logicalState"]>();
+        for (const message of await this.readTriggerSnapshot(opts?.timeoutMs ?? 8000)) {
+            const state = digitalInputStateFromMessage(message);
+            if (state)
+                byToken.set(state.token, state.logicalState);
+        }
+        return [...byToken].map(([token, logicalState]) => ({ token, logicalState }));
+    }
+    /**
+     * Live digital-input changes. The first events are the current state; later events are transitions.
+     * Pass `signal` from an AbortController to end the listen.
+     */
+    async *listenToDigitalInputStates(opts?: TriggerListenOptions): AsyncGenerator<DigitalInputState, void, void> {
+        for await (const message of this.listenToTriggerMessages(opts)) {
+            const state = digitalInputStateFromMessage(message);
+            if (state)
+                yield state;
         }
     }
     async getDigitalInputs(opts?: OnvifRequestOptions): Promise<DigitalInput[]> {
@@ -527,6 +480,85 @@ export class OnvifClient {
         if (!uri)
             return undefined;
         return probeRtspBackchannelDescribe(uri, { timeoutMs: opts?.timeoutMs ?? 10000 });
+    }
+    private async readTriggerSnapshot(timeoutMs: number): Promise<EventMessage[]> {
+        await this.ensureInit();
+        if (!this.eventsSvc)
+            throw new Error("Device has no Events service");
+        const sub = await this.createPullPointSubscription({ initialTerminationTime: "PT10S", timeoutMs });
+        if (!sub?.referenceAddress)
+            throw new Error("Events subscription was not created");
+        try {
+            const pulled = await this.pullMessages(sub.referenceAddress, {
+                timeout: "PT1S",
+                messageLimit: 50,
+                timeoutMs
+            });
+            return pulled?.messages ?? [];
+        }
+        finally {
+            await this.eventsSvc.unsubscribe(sub.referenceAddress, { timeoutMs }).catch(() => undefined);
+        }
+    }
+    private async *listenToTriggerMessages(opts?: TriggerListenOptions): AsyncGenerator<EventMessage, void, void> {
+        await this.ensureInit();
+        if (!this.eventsSvc)
+            throw new Error("Device has no Events service");
+        const signal = opts?.signal;
+        const pullTimeout = opts?.pullTimeout ?? "PT5S";
+        const requestTimeoutMs = opts?.requestTimeoutMs ?? 20000;
+        const termination = "PT60S";
+        let pullPoint: string | undefined;
+        let renewAt = 0;
+        const close = async (): Promise<void> => {
+            const current = pullPoint;
+            pullPoint = undefined;
+            if (current)
+                await this.eventsSvc?.unsubscribe(current, { timeoutMs: requestTimeoutMs }).catch(() => undefined);
+        };
+        try {
+            while (!signal?.aborted) {
+                if (!pullPoint) {
+                    const sub = await this.createPullPointSubscription({
+                        initialTerminationTime: termination,
+                        timeoutMs: requestTimeoutMs
+                    });
+                    if (!sub?.referenceAddress)
+                        throw new Error("Events subscription was not created");
+                    pullPoint = sub.referenceAddress;
+                    renewAt = Date.now() + 40_000;
+                }
+                else if (Date.now() >= renewAt) {
+                    try {
+                        await this.eventsSvc.renew(pullPoint, termination, { timeoutMs: requestTimeoutMs });
+                        renewAt = Date.now() + 40_000;
+                    }
+                    catch {
+                        await close();
+                        continue;
+                    }
+                }
+                try {
+                    const pulled = await this.pullMessages(pullPoint, {
+                        timeout: pullTimeout,
+                        messageLimit: 20,
+                        timeoutMs: requestTimeoutMs
+                    });
+                    for (const message of pulled?.messages ?? []) {
+                        if (signal?.aborted)
+                            return;
+                        yield message;
+                    }
+                }
+                catch {
+                    await close();
+                    await sleep(500);
+                }
+            }
+        }
+        finally {
+            await close();
+        }
     }
     private async deviceIo(): Promise<DeviceIoService | undefined> {
         await this.ensureInit();
@@ -637,6 +669,20 @@ function relayStateFromMessage(message: EventMessage): RelayState | undefined {
     if (!token || (state !== "active" && state !== "inactive"))
         return undefined;
     return { token, logicalState: state };
+}
+function digitalInputStateFromMessage(message: EventMessage): DigitalInputState | undefined {
+    const event = eventMessageToJson(message);
+    if (!event.topic || !/\/DigitalInput$/i.test(event.topic))
+        return undefined;
+    const token = event.source?.find((item) => item.name === "InputToken")?.value;
+    const raw = event.data?.find((item) => item.name === "LogicalState")?.value?.trim().toLowerCase();
+    if (!token || raw === undefined)
+        return undefined;
+    if (raw === "true" || raw === "1" || raw === "active")
+        return { token, logicalState: "active" };
+    if (raw === "false" || raw === "0" || raw === "inactive")
+        return { token, logicalState: "inactive" };
+    return undefined;
 }
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));

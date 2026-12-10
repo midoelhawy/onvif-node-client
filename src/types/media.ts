@@ -88,3 +88,8 @@ export interface DigitalInput {
     token: string;
     idleState?: RelayIdleState;
 }
+/** Live logical state of one digital input. `active` means the input is asserted. */
+export interface DigitalInputState {
+    token: string;
+    logicalState: "active" | "inactive";
+}
